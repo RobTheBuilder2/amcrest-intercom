@@ -1,0 +1,46 @@
+name: Amcrest Intercom
+version: "1.0.0"
+slug: amcrest_intercom
+description: >-
+  Full-duplex two-way audio for Amcrest/Dahua doorbells (AD410 and similar).
+  Hear the doorbell via its native HTTP audio API (never blocks the doorbell
+  button); talk through a go2rtc backchannel that connects only while you hold
+  the talk button. Designed to run alongside Frigate without touching its
+  streams.
+# Update this to your repository URL after publishing:
+url: "https://github.com/REPLACE_ME/amcrest-intercom"
+arch:
+  - amd64
+  - aarch64
+init: false
+ingress: true
+ingress_port: 8099
+# LAN port so go2rtc (often on another host) can pull the live mic stream for
+# the talk backchannel. Change the host side in the add-on's Network settings
+# if 8098 is taken on your system.
+ports:
+  8099/tcp: 8098
+ports_description:
+  8099/tcp: Mic stream that go2rtc pulls during talk sessions
+panel_icon: mdi:microphone-message
+panel_title: Intercom
+hassio_api: false
+homeassistant_api: false
+options:
+  doorbell_host: ""
+  channel: 1
+  username: admin
+  password: ""
+  go2rtc_url: ""
+  twoway_stream: doorbell_twoway
+  lan_host: ""
+  lan_port: 8098
+schema:
+  doorbell_host: str
+  channel: int(1,4)
+  username: str
+  password: password
+  go2rtc_url: str
+  twoway_stream: str
+  lan_host: str
+  lan_port: int

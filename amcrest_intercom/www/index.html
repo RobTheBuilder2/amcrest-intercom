@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Front Door Intercom</title>
+<style>
+  :root { color-scheme: dark; }
+  html,body { margin:0; height:100%; background:#0d1421; color:#e8eaed;
+    font-family:-apple-system,Roboto,Segoe UI,sans-serif; }
+  .wrap { display:flex; flex-direction:column; align-items:center; justify-content:center;
+    height:100%; gap:22px; padding:24px; box-sizing:border-box; text-align:center; }
+  h1 { font-size:19px; font-weight:600; margin:0; opacity:.9; }
+  .ver { font-size:11px; opacity:.45; letter-spacing:.06em; }
+  #status { font-size:15px; opacity:.75; min-height:20px; }
+  button { border:none; border-radius:16px; padding:18px 26px; font-size:18px; font-weight:600;
+    color:#fff; cursor:pointer; width:100%; max-width:360px; }
+  #connect { background:#1565c0; }
+  #connect.live { background:#c62828; }
+  #mic { background:#2e7d32; max-width:360px; display:none; }
+  #mic.on { background:#ef6c00; }
+  .note { font-size:12px; opacity:.5; max-width:360px; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:#555;
+    margin-right:8px; vertical-align:middle; }
+  .dot.on { background:#43a047; box-shadow:0 0 8px #43a047; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><span id="dot" class="dot"></span>Doorbell Intercom</h1>
+  <div class="ver">v1.0.0 &mdash; hybrid (hear: native / talk: backchannel)</div>
+  <div id="status">Tap Connect to hear the door (listen-only)</div>
+  <button id="connect">Connect</button>
+  <button id="mic">&#127908; Start talking</button>
+  <div class="note">Mic turns on only while talking. While talking, the doorbell
+    button pauses (same as the Amcrest app) and resumes when you stop.</div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let ctx, ws, micStream, captureNode, playbackNode, micSrc;
+let live = false, talking = false;
+
+const BASE = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
+function wsUrl() {
+  return (location.protocol === "https:" ? "wss://" : "ws://") + location.host + BASE + "ws";
+}
+function setStatus(t) { $("status").textContent = t; }
+
+async function connect() {
+  try {
+    setStatus("Connecting…");
+    ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+    await ctx.audioWorklet.addModule(BASE + "static/capture-worklet.js");
+    await ctx.audioWorklet.addModule(BASE + "static/playback-worklet.js");
+
+    playbackNode = new AudioWorkletNode(ctx, "playback-worklet", { numberOfInputs: 0, outputChannelCount: [1] });
+    playbackNode.connect(ctx.destination);
+
+    ws = new WebSocket(wsUrl());
+    ws.binaryType = "arraybuffer";
+
+    ws.onopen = () => {
+      live = true;
+      $("connect").textContent = "Hang up";
+      $("connect").classList.add("live");
+      $("mic").style.display = "block";
+      $("dot").classList.add("on");
+      setStatus("Connected — you can hear the door");
+      if (ctx.state === "suspended") ctx.resume();
+    };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data === "string") {
+        const m = JSON.parse(ev.data);
+        if (m.type === "talk") {
+          talking = !!m.on;
+          $("mic").classList.toggle("on", talking);
+          $("mic").innerHTML = talking ? "&#128308; Stop talking" : "&#127908; Start talking";
+          if (!talking) releaseMic();
+          setStatus(talking ? "Talking — they can hear you (and you them)"
+                            : (m.msg || "Connected — you can hear the door"));
+        } else if (m.msg) { setStatus(m.msg); }
+        return;
+      }
+      const i16 = new Int16Array(ev.data);
+      const f32 = new Float32Array(i16.length);
+      for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 0x8000;
+      playbackNode.port.postMessage(f32);
+    };
+    ws.onclose = () => hangup(true);
+    ws.onerror = () => setStatus("Connection error");
+  } catch (e) {
+    setStatus("Error: " + (e && e.message ? e.message : e));
+    hangup(true);
+  }
+}
+
+async function acquireMic() {
+  if (micStream) return;
+  micStream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: false,
+  });
+  micSrc = ctx.createMediaStreamSource(micStream);
+  captureNode = new AudioWorkletNode(ctx, "capture-worklet", { numberOfOutputs: 0 });
+  micSrc.connect(captureNode);
+  captureNode.port.onmessage = (ev) => {
+    if (talking && ws && ws.readyState === WebSocket.OPEN) ws.send(ev.data);
+  };
+}
+
+function releaseMic() {
+  try { if (micStream) micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+  try { if (micSrc) micSrc.disconnect(); } catch (e) {}
+  micStream = micSrc = captureNode = null;
+}
+
+function hangup(fromClose) {
+  live = false;
+  talking = false;
+  $("connect").textContent = "Connect";
+  $("connect").classList.remove("live");
+  $("mic").style.display = "none";
+  $("mic").classList.remove("on");
+  $("mic").innerHTML = "&#127908; Start talking";
+  $("dot").classList.remove("on");
+  if (!fromClose) setStatus("Disconnected");
+  releaseMic();
+  try { if (ws && ws.readyState === WebSocket.OPEN) ws.close(); } catch (e) {}
+  try { if (ctx) ctx.close(); } catch (e) {}
+  ws = ctx = null;
+}
+
+$("connect").onclick = () => (live ? hangup(false) : connect());
+$("mic").onclick = async () => {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!talking) {
+    try {
+      setStatus("Enabling microphone…");
+      await acquireMic();
+    } catch (e) {
+      setStatus("Mic error: " + (e && e.message ? e.message : e));
+      return;
+    }
+    ws.send(JSON.stringify({ type: "talk", on: true }));
+  } else {
+    ws.send(JSON.stringify({ type: "talk", on: false }));
+    setStatus("Stopping…");
+  }
+};
+</script>
+</body>
+</html>
