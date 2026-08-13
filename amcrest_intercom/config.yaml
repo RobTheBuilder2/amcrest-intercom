@@ -7,8 +7,7 @@ description: >-
   button); talk through a go2rtc backchannel that connects only while you hold
   the talk button. Designed to run alongside Frigate without touching its
   streams.
-# Update this to your repository URL after publishing:
-url: "https://github.com/REPLACE_ME/amcrest-intercom"
+url: "https://github.com/RobTheBuilder2/amcrest-intercom"
 arch:
   - amd64
   - aarch64
